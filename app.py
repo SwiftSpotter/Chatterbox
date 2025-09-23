@@ -42,74 +42,6 @@ def set_seed(seed: int):
     random.seed(seed)
     np.random.seed(seed)
 
-def smart_chunk_text(text: str, target_chunk_size: int = 2000) -> list[str]:
-    """
-    Split text into larger chunks at natural boundaries for better TTS processing.
-    
-    Args:
-        text (str): The text to chunk
-        target_chunk_size (int): Target characters per chunk (will find best boundary near this)
-        
-    Returns:
-        list[str]: List of text chunks split at natural boundaries
-    """
-    if len(text) <= target_chunk_size:
-        return [text]
-    
-    chunks = []
-    start = 0
-    
-    while start < len(text):
-        # Calculate the ideal end position
-        ideal_end = start + target_chunk_size
-        
-        if ideal_end >= len(text):
-            # Last chunk - take everything remaining
-            chunks.append(text[start:].strip())
-            break
-        
-        # Look for the best place to split within a reasonable range
-        search_start = ideal_end - 200  # Look 200 chars before ideal point
-        search_end = min(ideal_end + 200, len(text))  # Look 200 chars after
-        
-        best_split = ideal_end
-        
-        # Priority 1: Look for paragraph breaks (double newlines)
-        paragraph_break = text.rfind('\n\n', search_start, search_end)
-        if paragraph_break != -1:
-            best_split = paragraph_break + 2
-        else:
-            # Priority 2: Look for sentence endings with proper punctuation
-            for punct in ['. ', '! ', '? ']:
-                sentence_end = text.rfind(punct, search_start, search_end)
-                if sentence_end != -1:
-                    best_split = sentence_end + len(punct)
-                    break
-            else:
-                # Priority 3: Look for other punctuation with breathing room
-                for punct in [': ', '; ', ', ']:
-                    punct_pos = text.rfind(punct, search_start, search_end)
-                    if punct_pos != -1:
-                        best_split = punct_pos + len(punct)
-                        break
-                else:
-                    # Priority 4: Look for single newlines
-                    newline_pos = text.rfind('\n', search_start, search_end)
-                    if newline_pos != -1:
-                        best_split = newline_pos + 1
-                    else:
-                        # Priority 5: Find a word boundary (space)
-                        space_pos = text.rfind(' ', search_start, search_end)
-                        if space_pos != -1:
-                            best_split = space_pos + 1
-        
-        chunks.append(text[start:best_split].strip())
-        start = best_split
-    
-    # Remove any empty chunks
-    chunks = [chunk for chunk in chunks if chunk.strip()]
-    return chunks
-
 @spaces.GPU
 def generate_tts_audio(
     text_input: str,
@@ -121,7 +53,6 @@ def generate_tts_audio(
 ) -> tuple[int, np.ndarray]:
     """
     Generate high-quality speech audio from text using ChatterboxTTS model with optional reference audio styling.
-    Automatically chunks very long texts at natural boundaries for optimal processing.
     
     This tool synthesizes natural-sounding speech from input text. When a reference audio file 
     is provided, it captures the speaker's voice characteristics and speaking style. The generated audio 
@@ -158,49 +89,12 @@ def generate_tts_audio(
     if audio_prompt_path_input:
         generate_kwargs["audio_prompt_path"] = audio_prompt_path_input
     
-    # Smart chunk the text if it's longer than 2000 characters
-    if len(text_input) > 2000:
-        text_chunks = smart_chunk_text(text_input, 2000)
-        print(f"Processing {len(text_chunks)} chunk(s) at natural boundaries")
-    else:
-        text_chunks = [text_input]
-        print("Processing as single chunk")
-    
-    # Generate audio for each chunk
-    audio_segments = []
-    sample_rate = None
-    
-    for i, chunk in enumerate(text_chunks):
-        print(f"Processing chunk {i+1}/{len(text_chunks)}: {len(chunk)} chars - '{chunk[:50]}...'")
-        
-        wav = current_model.generate(
-            chunk,
-            **generate_kwargs
-        )
-        
-        if sample_rate is None:
-            sample_rate = current_model.sr
-            
-        audio_segments.append(wav.squeeze(0).numpy())
-    
-    # Concatenate all audio segments with small gaps for natural flow
-    if len(audio_segments) == 1:
-        final_audio = audio_segments[0]
-    else:
-        # Add small silence between chunks (0.3 seconds)
-        silence_duration = int(0.3 * sample_rate)
-        silence = np.zeros(silence_duration)
-        
-        final_segments = []
-        for i, segment in enumerate(audio_segments):
-            final_segments.append(segment)
-            if i < len(audio_segments) - 1:  # Don't add silence after last segment
-                final_segments.append(silence)
-        
-        final_audio = np.concatenate(final_segments, axis=0)
-    
+    wav = current_model.generate(
+        text_input,
+        **generate_kwargs
+    )
     print("Audio generation complete.")
-    return (sample_rate, final_audio)
+    return (current_model.sr, wav.squeeze(0).numpy())
 
 with gr.Blocks() as demo:
     gr.Markdown(
@@ -251,5 +145,6 @@ with gr.Blocks() as demo:
         outputs=[audio_output],
     )
 
+demo.launch(mcp_server=True)
 
 demo.launch(share=True, mcp_server=True)
