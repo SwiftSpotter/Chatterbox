@@ -1,4 +1,4 @@
- import random
+import random
 import numpy as np
 import torch
 from chatterbox.src.chatterbox.tts import ChatterboxTTS
